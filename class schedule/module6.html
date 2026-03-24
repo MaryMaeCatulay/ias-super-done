@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Audit Trail - SchedPro</title>
+<link rel="stylesheet" href="assets/uikit/css/uikit.min.css">
+<style>:root{--c1:#1e3a5f;--c2:#2d5986;--bg:#f4f6f9;--card:#ffffff;--border:#e8e8e8}</style>
+<link rel="stylesheet" href="assets/custom.css">
+</head>
+<body>
+
+<div class="page-hd">
+  <div>
+    <h3>Audit Trail</h3>
+    <p>Review recent user activity in the scheduling system.</p>
+  </div>
+</div>
+
+<div class="uk-card uk-card-default">
+  <div class="uk-card-header uk-flex uk-flex-between uk-flex-middle">
+    <h5>Audit Trail Log</h5>
+    <div class="uk-flex uk-flex-middle" style="gap:10px;">
+      <button type="button" class="uk-button uk-button-default" onclick="deleteAllAuditTrail()">
+        <span uk-icon="icon:trash;ratio:.85"></span> Delete All
+      </button>
+      <button type="button" class="uk-button uk-button-default" onclick="loadAuditTrail()">
+        <span uk-icon="icon:refresh;ratio:.85"></span> Refresh
+      </button>
+    </div>
+  </div>
+  <div class="uk-card-body np">
+    <table class="uk-table uk-table-hover uk-table-middle uk-table-divider">
+      <thead>
+        <tr>
+          <th>Date &amp; Time</th>
+          <th>User</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="auditTrailBody">
+        <tr><td colspan="3" class="uk-text-center uk-text-muted" style="padding:24px">Loading...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script src="assets/uikit/js/uikit.min.js"></script>
+<script src="assets/uikit/js/uikit-icons.min.js"></script>
+<script>
+const AUDIT_TRAIL_STORAGE_KEY = 'schedpro_audit_trail';
+const AUDIT_TRAIL_SAMPLE_VISIBILITY_KEY = 'schedpro_audit_trail_show_samples';
+const SAMPLE_AUDIT_ENTRIES = [
+  { timestamp: '2026-03-24T09:00:00', user: 'Admin', action: 'Created Section BSIT 1120 (1st Year - 1st Semester)' },
+  { timestamp: '2026-03-24T09:05:00', user: 'Admin', action: 'Added Subject GE1 - Understanding the Self to BSIT 1120' },
+  { timestamp: '2026-03-24T09:06:00', user: 'Admin', action: 'Added Subject GE2 - Readings in Philippine History to BSIT 1120' },
+  { timestamp: '2026-03-24T09:07:00', user: 'Admin', action: 'Added Subject GE3 - The Contemporary World to BSIT 1120' },
+  { timestamp: '2026-03-24T09:15:00', user: 'Admin', action: 'Assigned Schedule for BSIT 1120 GE1 - Monday 10:00-12:00' },
+  { timestamp: '2026-03-24T09:16:00', user: 'Admin', action: 'Assigned Schedule for BSIT 1120 GE2 - Tuesday 08:00-10:00' },
+  { timestamp: '2026-03-24T09:17:00', user: 'Admin', action: 'Assigned Schedule for BSIT 1120 GE3 - Wednesday 08:00-10:00' },
+  { timestamp: '2026-03-24T09:25:00', user: 'Admin', action: 'Assigned Room RM 202 to Section BSIT 1120 (All Subjects)' },
+  { timestamp: '2026-03-24T09:30:00', user: 'Admin', action: 'Assigned Instructor Mr. Andrew Dela Cruz to BSIT 1120 GE3' },
+  { timestamp: '2026-03-24T09:31:00', user: 'Admin', action: 'Assigned Instructor Mr. Aldrine De Guzman to BSIT 1120 GE2' },
+  { timestamp: '2026-03-24T09:32:00', user: 'Admin', action: 'Assigned Instructor Ms. Daniella Agus to BSIT 1120 GE1' },
+  { timestamp: '2026-03-24T09:40:00', user: 'Admin', action: 'Saved Final Schedule for Section BSIT 1120' }
+];
+
+function formatAuditDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const dateLabel = date.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric'
+  });
+  const timeLabel = date.toLocaleString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true
+  });
+  return `${dateLabel} ${timeLabel}`;
+}
+
+function formatAuditUser(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'Unknown User';
+  return raw
+    .split(/\s+/)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+}
+
+function formatAuditAction(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'No action recorded';
+
+  const knownFormats = [
+    [/^created section\s+(.+?)\s+\((.+?)\)\s+by\s+(.+)$/i, (_, name, schoolYear, user) => `Created Section ${name} (${schoolYear}) by ${formatAuditUser(user)}`],
+    [/^created section\s+(.+?)\s+\((.+?)\)$/i, (_, name, schoolYear) => `Created Section ${name} (${schoolYear})`],
+    [/^created section\s+(.+)$/i, (_, name) => `Created Section ${name}`],
+    [/^added subject\s+(.+?)\s+to\s+(.+)$/i, (_, subject, section) => `Added Subject ${subject} to ${section}`],
+    [/^assigned schedule for\s+(.+?)\s*-\s*(.+)$/i, (_, item, schedule) => `Assigned Schedule for ${item} - ${schedule}`],
+    [/^assigned room\s+(.+?)\s+to section\s+(.+)$/i, (_, room, section) => `Assigned Room ${room} to Section ${section}`],
+    [/^assigned instructor\s+(.+?)\s+to\s+(.+)$/i, (_, teacher, subject) => `Assigned Instructor ${teacher} to ${subject}`],
+    [/^saved final schedule for section\s+(.+)$/i, (_, section) => `Saved Final Schedule for Section ${section}`],
+    [/^assigned teacher\s+(.+)$/i, (_, name) => `Assigned Teacher ${name}`],
+    [/^assigned room\s+(.+)$/i, (_, room) => `Assigned Room ${room}`],
+    [/^saved schedule$/i, () => 'Saved Schedule'],
+    [/^opened\s+(.+)$/i, (_, page) => `Opened ${page}`],
+    [/^logged out$/i, () => 'Logged Out']
+  ];
+
+  for (const [pattern, formatter] of knownFormats) {
+    const match = raw.match(pattern);
+    if (match) {
+      return formatter(...match);
+    }
+  }
+
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getStoredAuditTrailEntries() {
+  try {
+    const raw = localStorage.getItem(AUDIT_TRAIL_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveStoredAuditTrailEntries(entries) {
+  try {
+    localStorage.setItem(AUDIT_TRAIL_STORAGE_KEY, JSON.stringify(entries));
+  } catch (e) {}
+}
+
+function shouldShowSampleEntries() {
+  return localStorage.getItem(AUDIT_TRAIL_SAMPLE_VISIBILITY_KEY) !== 'hidden';
+}
+
+function getAuditTrailEntries() {
+  const storedEntries = getStoredAuditTrailEntries();
+  const sampleEntries = shouldShowSampleEntries() ? SAMPLE_AUDIT_ENTRIES : [];
+  return [...sampleEntries, ...storedEntries];
+}
+
+function deleteAllAuditTrail() {
+  const confirmed = window.confirm('Are you sure you want to delete all audit trail logs?');
+  if (!confirmed) return;
+
+  saveStoredAuditTrailEntries([]);
+  try {
+    localStorage.setItem(AUDIT_TRAIL_SAMPLE_VISIBILITY_KEY, 'hidden');
+  } catch (e) {}
+
+  loadAuditTrail();
+}
+
+function loadAuditTrail() {
+  const tbody = document.getElementById('auditTrailBody');
+  let entries = getAuditTrailEntries();
+
+  if (entries.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="3" class="uk-text-center uk-text-muted" style="padding:24px">No audit records found.</td></tr>';
+    return;
+  }
+
+  entries = entries.sort((a, b) => {
+    const timeA = new Date(a.timestamp || 0).getTime();
+    const timeB = new Date(b.timestamp || 0).getTime();
+    return timeA - timeB;
+  });
+
+  tbody.innerHTML = entries.map((entry, index) => `
+    <tr>
+      <td>${escapeHtml(formatAuditDate(entry.timestamp))}</td>
+      <td>${escapeHtml(formatAuditUser(entry.user))}</td>
+      <td>${escapeHtml(formatAuditAction(entry.action))}</td>
+    </tr>
+  `).join('');
+}
+
+window.onload = loadAuditTrail;
+</script>
+</body>
+</html>
